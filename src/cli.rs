@@ -27,6 +27,13 @@ use crate::{
     },
 };
 
+#[cfg(feature = "batch")]
+use crate::batch::command::BatchSubcommand;
+#[cfg(feature = "domain-check")]
+use crate::domain::command::DomainSubcommand;
+#[cfg(feature = "send-block")]
+use crate::send_block::command::SendBlockSubcommand;
+
 #[derive(Parser, Debug)]
 #[command(name = env!("CARGO_PKG_NAME"))]
 #[command(author, version, about)]
@@ -124,6 +131,20 @@ pub enum HimalayaCommand {
     #[command(alias = "templates", alias = "tpls", alias = "tpl")]
     Template(TemplateSubcommand),
 
+    #[cfg(feature = "batch")]
+    #[command(subcommand)]
+    Batch(BatchSubcommand),
+
+    #[cfg(feature = "send-block")]
+    #[command(subcommand)]
+    #[command(alias = "send-and-wait")]
+    SendBlock(SendBlockSubcommand),
+
+    #[cfg(feature = "domain-check")]
+    #[command(subcommand)]
+    #[command(alias = "check-domain")]
+    Domain(DomainSubcommand),
+
     #[command(arg_required_else_help = true)]
     #[command(alias = "manuals", alias = "mans")]
     Manual(ManualGenerateCommand),
@@ -164,6 +185,18 @@ impl HimalayaCommand {
                 let config = TomlConfig::from_paths_or_default(config_paths).await?;
                 cmd.execute(printer, &config).await
             }
+            #[cfg(feature = "batch")]
+            Self::Batch(cmd) => {
+                let config = TomlConfig::from_paths_or_default(config_paths).await?;
+                cmd.execute(printer, &config).await
+            }
+            #[cfg(feature = "send-block")]
+            Self::SendBlock(cmd) => {
+                let config = TomlConfig::from_paths_or_default(config_paths).await?;
+                cmd.execute(printer, &config).await
+            }
+            #[cfg(feature = "domain-check")]
+            Self::Domain(cmd) => cmd.execute(printer).await,
             Self::Manual(cmd) => cmd.execute(printer).await,
             Self::Completion(cmd) => cmd.execute().await,
         }
