@@ -1,7 +1,9 @@
 use clap::Parser;
 
+pub mod attachment;
 pub mod body;
 pub mod header;
+pub mod recipients;
 pub mod reply;
 
 /// The raw message argument parser.
