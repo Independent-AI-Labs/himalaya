@@ -5,6 +5,8 @@ pub mod body;
 pub mod header;
 pub mod recipients;
 pub mod reply;
+#[cfg(feature = "template-vars")]
+pub mod template_data;
 
 /// The raw message argument parser.
 #[derive(Debug, Parser)]
