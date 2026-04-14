@@ -6,6 +6,18 @@ pub mod email;
 pub mod folder;
 pub mod manual;
 
+#[cfg(feature = "batch")]
+pub mod batch;
+
+#[cfg(feature = "send-block")]
+pub mod send_block;
+
+#[cfg(feature = "domain-check")]
+pub mod domain;
+
+#[cfg(feature = "groups")]
+pub mod group;
+
 use std::path::PathBuf;
 
 use shellexpand_utils::{canonicalize, expand};

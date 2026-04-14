@@ -111,14 +111,14 @@ impl MessageExportCommand {
         } else {
             let dest = match self.destination {
                 Some(dest) if dest.is_dir() => {
-                    let dest = msg.download_parts(&dest)?;
+                    let dest = msg.download_parts(dest)?;
                     let d = dest.display();
                     println!("Message {id} successfully exported in {d}!");
                     dest
                 }
                 Some(dest) if dest.is_file() => {
                     let dest = dest.parent().unwrap_or(&dest);
-                    let dest = msg.download_parts(&dest)?;
+                    let dest = msg.download_parts(dest)?;
                     let d = dest.display();
                     println!("Message {id} successfully exported in {d}!");
                     dest
@@ -128,7 +128,7 @@ impl MessageExportCommand {
                 }
                 None => {
                     let dest = temp_dir();
-                    let dest = msg.download_parts(&dest)?;
+                    let dest = msg.download_parts(dest)?;
                     let d = dest.display();
                     println!("Message {id} successfully exported in {d}!");
                     dest

@@ -16,7 +16,7 @@ features = ["imap", "maildir", "smtp", "sendmail", "oauth2", "wizard", "pgp-comm
 rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
-default = ["imap", "maildir", "smtp", "sendmail", "wizard", "pgp-commands"]
+default = ["imap", "maildir", "smtp", "sendmail", "wizard", "pgp-commands", "template-vars", "batch", "send-block", "domain-check", "groups"]
 imap = ["email-lib/imap", "pimalaya-tui/imap"]
 maildir = ["email-lib/maildir", "pimalaya-tui/maildir"]
 notmuch = ["email-lib/notmuch", "pimalaya-tui/notmuch"]
@@ -28,6 +28,13 @@ wizard = ["email-lib/autoconfig", "pimalaya-tui/wizard"]
 pgp-commands = ["email-lib/pgp-commands", "mml-lib/pgp-commands", "pimalaya-tui/pgp-commands"]
 pgp-gpg = ["email-lib/pgp-gpg", "mml-lib/pgp-gpg", "pimalaya-tui/pgp-gpg"]
 pgp-native = ["email-lib/pgp-native", "mml-lib/pgp-native", "pimalaya-tui/pgp-native"]
+
+# --- AMI feature flags ---
+template-vars = ["dep:tera", "dep:serde_yaml", "dep:csv"]
+batch = ["template-vars"]
+send-block = []
+domain-check = []
+groups = []
 
 [build-dependencies]
 pimalaya-tui = { version = "0.3", default-features = false, features = ["build-envs"] }
@@ -52,6 +59,9 @@ toml = "0.8"
 tracing = "0.1"
 url = "2.2"
 uuid = { version = "1.19", features = ["v4"] }
+tera = { version = "1", optional = true }
+serde_yaml = { version = "0.9", optional = true }
+csv = { version = "1", optional = true }
 
 [patch.crates-io]
 pimalaya-tui.git = "https://github.com/pimalaya/tui"
