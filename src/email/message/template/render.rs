@@ -52,7 +52,7 @@ pub fn render_subject(subject: &str, data_path: &Path) -> Result<String> {
 }
 
 /// Load data from YAML, JSON, or CSV file.
-fn load_data(path: &Path) -> Result<Value> {
+pub fn load_data(path: &Path) -> Result<Value> {
     let content = std::fs::read_to_string(path)
         .map_err(|e| eyre!("failed to read data file {}: {e}", path.display()))?;
 
