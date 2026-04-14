@@ -1927,6 +1927,7 @@ dependencies = [
  "color-eyre",
  "csv",
  "email-lib",
+ "hickory-resolver",
  "mml-lib",
  "once_cell",
  "open",

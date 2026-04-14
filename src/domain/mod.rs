@@ -1,1 +1,1 @@
-// Domain verification module
+pub mod command;

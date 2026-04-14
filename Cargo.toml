@@ -33,7 +33,7 @@ pgp-native = ["email-lib/pgp-native", "mml-lib/pgp-native", "pimalaya-tui/pgp-na
 template-vars = ["dep:tera", "dep:serde_yaml", "dep:csv"]
 batch = ["template-vars"]
 send-block = []
-domain-check = []
+domain-check = ["dep:hickory-resolver"]
 groups = []
 
 [build-dependencies]
@@ -62,6 +62,7 @@ uuid = { version = "1.19", features = ["v4"] }
 tera = { version = "1", optional = true }
 serde_yaml = { version = "0.9", optional = true }
 csv = { version = "1", optional = true }
+hickory-resolver = { version = "0.24", optional = true }
 
 [patch.crates-io]
 pimalaya-tui.git = "https://github.com/pimalaya/tui"
