@@ -45,6 +45,54 @@ impl AttachmentArgs {
         }
         Ok(())
     }
+
+    /// Validate that every attachment is contained within one of the supplied
+    /// allow-list roots *after* canonicalisation (symlinks followed). This is
+    /// the SPEC-MAIL §8 mitigation for path-traversal and sensitive-file
+    /// exfiltration (e.g. `/etc/shadow`, `~/.ssh/id_rsa`).
+    ///
+    /// Paths that do not exist, are not files, contain `..`, or resolve
+    /// outside every allow-list root are rejected.
+    pub fn validate_with_allowlist(
+        &self,
+        allowed_roots: &[PathBuf],
+    ) -> Result<(), String> {
+        if allowed_roots.is_empty() {
+            return Err("attachment allow-list is empty".to_owned());
+        }
+        // Syntactic traversal check runs *before* existence checks so that
+        // audit logs capture the raw attacker-supplied path, not the file
+        // the canonicalised resolution points at.
+        for path in &self.attachment {
+            if path
+                .components()
+                .any(|c| matches!(c, std::path::Component::ParentDir))
+            {
+                return Err(format!(
+                    "attachment contains '..' (path traversal): {}",
+                    path.display()
+                ));
+            }
+        }
+        self.validate()?;
+        let canon_roots: Vec<PathBuf> = allowed_roots
+            .iter()
+            .filter_map(|r| std::fs::canonicalize(r).ok())
+            .collect();
+        for path in &self.attachment {
+            let canon = std::fs::canonicalize(path).map_err(|e| {
+                format!("attachment not resolvable {}: {e}", path.display())
+            })?;
+            let ok = canon_roots.iter().any(|root| canon.starts_with(root));
+            if !ok {
+                return Err(format!(
+                    "attachment outside allow-list: {}",
+                    canon.display()
+                ));
+            }
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -125,5 +173,92 @@ mod tests {
     #[test]
     fn test_validate_empty_is_ok() {
         assert!(AttachmentArgs::default().validate().is_ok());
+    }
+
+    // SPEC-MAIL §8: attachment path traversal. The allow-list helper must
+    // reject paths that resolve outside every configured root and paths that
+    // smuggle `..` components, even if those components would otherwise
+    // collapse under canonicalisation.
+    fn allowlist_dir(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "himalaya_allow_{label}_{:?}",
+            std::thread::current().id()
+        ));
+        let _ = std::fs::create_dir_all(&dir);
+        dir
+    }
+
+    #[test]
+    fn test_validate_allowlist_accepts_inside_root() {
+        let root = allowlist_dir("ok");
+        let file = root.join("ok.txt");
+        std::fs::write(&file, b"data").unwrap();
+        let args = AttachmentArgs { attachment: vec![file.clone()] };
+        assert!(args.validate_with_allowlist(std::slice::from_ref(&root)).is_ok());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_validate_allowlist_rejects_outside_root() {
+        let root = allowlist_dir("outside");
+        let other = allowlist_dir("outside_other");
+        let file = other.join("secret.txt");
+        std::fs::write(&file, b"data").unwrap();
+        let args = AttachmentArgs { attachment: vec![file.clone()] };
+        let err = args
+            .validate_with_allowlist(std::slice::from_ref(&root))
+            .unwrap_err();
+        assert!(err.contains("outside allow-list"), "got: {err}");
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&other);
+    }
+
+    #[test]
+    fn test_validate_allowlist_rejects_parent_dir_component() {
+        let root = allowlist_dir("traversal");
+        let nested = root.join("nested");
+        std::fs::create_dir_all(&nested).unwrap();
+        let file = nested.join("f.txt");
+        std::fs::write(&file, b"data").unwrap();
+        // Build a path using `..` to step back out of nested/. Canonicalise
+        // would collapse it, but validate_with_allowlist rejects the `..`
+        // component first — audit logs must see what was attempted.
+        let sneaky = nested.join("..").join("f.txt");
+        let args = AttachmentArgs { attachment: vec![sneaky] };
+        let err = args
+            .validate_with_allowlist(std::slice::from_ref(&root))
+            .unwrap_err();
+        assert!(err.contains("path traversal"), "got: {err}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_validate_allowlist_empty_allowlist_rejected() {
+        let dir = allowlist_dir("empty_allow");
+        let file = dir.join("f.txt");
+        std::fs::write(&file, b"d").unwrap();
+        let args = AttachmentArgs { attachment: vec![file.clone()] };
+        assert!(args.validate_with_allowlist(&[]).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_validate_allowlist_absolute_outside_project_rejected() {
+        // /etc is the canonical "must never be attached" root. An empty
+        // allow-list (supplied as project root = a temp dir) must block it.
+        let root = allowlist_dir("etc_guard");
+        let args = AttachmentArgs {
+            attachment: vec![PathBuf::from("/etc/hostname")],
+        };
+        // /etc/hostname exists on Linux; if not, skip to avoid flake.
+        if !std::path::Path::new("/etc/hostname").exists() {
+            let _ = std::fs::remove_dir_all(&root);
+            return;
+        }
+        let err = args
+            .validate_with_allowlist(std::slice::from_ref(&root))
+            .unwrap_err();
+        assert!(err.contains("outside allow-list"), "got: {err}");
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

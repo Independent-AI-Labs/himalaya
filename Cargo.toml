@@ -16,7 +16,7 @@ features = ["imap", "maildir", "smtp", "sendmail", "oauth2", "wizard", "pgp-comm
 rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
-default = ["imap", "maildir", "smtp", "sendmail", "wizard", "pgp-commands", "template-vars", "batch", "send-block", "domain-check", "groups"]
+default = ["imap", "maildir", "smtp", "sendmail", "keyring", "oauth2", "wizard", "pgp-commands", "template-vars", "batch", "send-block", "domain-check", "groups"]
 imap = ["email-lib/imap", "pimalaya-tui/imap"]
 maildir = ["email-lib/maildir", "pimalaya-tui/maildir"]
 notmuch = ["email-lib/notmuch", "pimalaya-tui/notmuch"]

@@ -20,7 +20,33 @@ use crate::{
     },
 };
 
-use super::super::arg::rate::{parse_rate_limit, RateLimit};
+use super::super::arg::rate::{effective_delay, parse_rate_limit, RateLimit};
+
+/// SPEC-MAIL §8: batches above this size require an explicit ``--yes`` flag.
+pub const CONFIRM_THRESHOLD: usize = 100;
+
+/// Validate batch size against the configured ``--max-recipients`` ceiling and
+/// the safety-net confirmation threshold.
+pub fn check_batch_size(
+    count: usize,
+    max_recipients: usize,
+    yes_flag: bool,
+) -> Result<(), String> {
+    if count == 0 {
+        return Err("data file contains no recipient records".to_owned());
+    }
+    if count > max_recipients {
+        return Err(format!(
+            "data file contains {count} recipients, exceeding --max-recipients limit of {max_recipients}"
+        ));
+    }
+    if count > CONFIRM_THRESHOLD && !yes_flag {
+        return Err(format!(
+            "batch of {count} recipients exceeds confirmation threshold of {CONFIRM_THRESHOLD}; pass --yes to proceed"
+        ));
+    }
+    Ok(())
+}
 
 /// Send emails in batch, optionally using per-recipient template data.
 #[derive(Debug, Parser)]
@@ -216,17 +242,8 @@ impl BatchSendCommand {
             .as_array()
             .ok_or_else(|| eyre!("data file must contain an array of recipient records (use CSV or JSON array)"))?;
 
-        if rows.is_empty() {
-            return Err(eyre!("data file contains no recipient records"));
-        }
-
-        if rows.len() > self.max_recipients {
-            return Err(eyre!(
-                "data file contains {} recipients, exceeding --max-recipients limit of {}",
-                rows.len(),
-                self.max_recipients
-            ));
-        }
+        check_batch_size(rows.len(), self.max_recipients, self.yes)
+            .map_err(|e| eyre!("{e}"))?;
 
         let mut tera = tera::Tera::default();
         tera.add_raw_template("message", &tpl_content)
@@ -240,7 +257,7 @@ impl BatchSendCommand {
                 .map_err(|e| eyre!("failed to parse subject template: {e}"))?;
         }
 
-        let delay = self.rate.as_ref().map(|r| r.delay());
+        let delay = effective_delay(self.rate.as_ref());
 
         // Build backend only when actually sending.
         let backend = if dry_run {
@@ -389,11 +406,10 @@ impl BatchSendCommand {
                 }
             }
 
-            // Rate limiting delay.
-            if let Some(d) = delay {
-                if i + 1 < total {
-                    tokio::time::sleep(d).await;
-                }
+            // Rate limiting delay. Zero means the user explicitly requested
+            // `--rate unlimited` — send back-to-back with no throttle.
+            if !delay.is_zero() && i + 1 < total {
+                tokio::time::sleep(delay).await;
             }
         }
 
@@ -568,6 +584,47 @@ mod tests {
         // message_id and error should be absent (skip_serializing_if)
         assert!(json["results"][0].get("message_id").is_none());
         assert!(json["results"][0].get("error").is_none());
+    }
+
+    // SPEC-MAIL §8: batch safety helper.
+    #[test]
+    fn test_check_batch_size_zero_rejected() {
+        let err = check_batch_size(0, 1000, true).unwrap_err();
+        assert!(err.contains("no recipient records"));
+    }
+
+    #[test]
+    fn test_check_batch_size_under_threshold_ok_without_yes() {
+        assert!(check_batch_size(50, 1000, false).is_ok());
+    }
+
+    #[test]
+    fn test_check_batch_size_at_threshold_ok_without_yes() {
+        // Threshold is *exclusive* — exactly 100 is still fine.
+        assert!(check_batch_size(CONFIRM_THRESHOLD, 1000, false).is_ok());
+    }
+
+    #[test]
+    fn test_check_batch_size_above_threshold_requires_yes() {
+        let err = check_batch_size(CONFIRM_THRESHOLD + 1, 1000, false).unwrap_err();
+        assert!(err.contains("--yes"), "got: {err}");
+    }
+
+    #[test]
+    fn test_check_batch_size_above_threshold_with_yes_ok() {
+        assert!(check_batch_size(CONFIRM_THRESHOLD + 1, 1000, true).is_ok());
+    }
+
+    #[test]
+    fn test_check_batch_size_exceeds_max_recipients() {
+        let err = check_batch_size(1001, 1000, true).unwrap_err();
+        assert!(err.contains("exceeding --max-recipients"), "got: {err}");
+    }
+
+    #[test]
+    fn test_check_batch_size_exceeds_custom_max() {
+        let err = check_batch_size(11, 10, true).unwrap_err();
+        assert!(err.contains("limit of 10"), "got: {err}");
     }
 
     #[test]

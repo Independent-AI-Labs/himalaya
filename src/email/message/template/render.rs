@@ -234,4 +234,54 @@ mod tests {
         let result = load_csv(content).unwrap();
         assert_eq!(result.as_array().unwrap().len(), 0);
     }
+
+    // SPEC-MAIL §8: template injection. Data files are treated as untrusted
+    // input; variable values must be interpolated as data, never evaluated
+    // as template code. Only the template file itself may use `{% %}`/`{{ }}`.
+    #[test]
+    fn test_data_with_tera_syntax_not_executed() {
+        let dir = test_dir();
+        let tpl = write_file(&dir, "inj.html", "Hi {{ name }}!");
+        // Attacker tries to smuggle a tera expression through the data file.
+        let data = write_file(&dir, "inj.yaml", "name: \"{{ 7 * 7 }}\"\n");
+
+        let result = render_template(&tpl, &data, &[]).unwrap();
+        // The literal string must flow through unchanged — no evaluation.
+        assert_eq!(result, "Hi {{ 7 * 7 }}!");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_data_with_tera_block_not_executed() {
+        let dir = test_dir();
+        let tpl = write_file(&dir, "blk.html", "[{{ payload }}]");
+        let data = write_file(
+            &dir,
+            "blk.yaml",
+            "payload: \"{% set x = 1 %}{{ x }}\"\n",
+        );
+
+        let result = render_template(&tpl, &data, &[]).unwrap();
+        assert_eq!(result, "[{% set x = 1 %}{{ x }}]");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_render_template_missing_var_errors() {
+        let dir = test_dir();
+        let tpl = write_file(&dir, "uv.html", "Hi {{ absent }}!");
+        let data = write_file(&dir, "uv.yaml", "name: Alice\n");
+        let result = render_template(&tpl, &data, &[]);
+        assert!(result.is_err(), "missing variable must surface an error");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_render_subject_missing_var_errors() {
+        let dir = test_dir();
+        let data = write_file(&dir, "subj_uv.yaml", "name: Alice\n");
+        let result = render_subject("Hi {{ absent }}", &data);
+        assert!(result.is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

@@ -164,14 +164,10 @@ impl SendBlockCommand {
                     Err(_) => continue,
                 };
 
-                let in_reply_to = match extract_in_reply_to(raw_bytes) {
-                    Some(irt) => irt,
-                    None => continue,
-                };
-
-                if in_reply_to != sent_message_id {
+                if !is_reply_to(raw_bytes, &sent_message_id) {
                     continue;
                 }
+                let in_reply_to = extract_in_reply_to(raw_bytes).unwrap_or_default();
 
                 info!("found reply envelope id={}", envelope.id);
 
@@ -239,6 +235,18 @@ fn extract_header(msg: &[u8], header_name: &str) -> Option<String> {
         }
     }
     None
+}
+
+/// Does this raw RFC 2822 message reply to the given Message-ID?
+///
+/// Threading must key on `In-Reply-To` **only** — matching on subject alone is
+/// unsafe (v1 did that; see SPEC-MAIL §8). This is the regression seam the
+/// tests exercise.
+pub(crate) fn is_reply_to(raw_reply: &[u8], sent_message_id: &str) -> bool {
+    match extract_in_reply_to(raw_reply) {
+        Some(irt) => irt == sent_message_id,
+        None => false,
+    }
 }
 
 /// The reply received after a send-block operation.
@@ -407,5 +415,37 @@ mod tests {
             extract_message_id(msg),
             Some("<upper@example.com>".to_owned())
         );
+    }
+
+    // SPEC-MAIL §8 regression guard. v1 matched replies by subject prefix
+    // which silently accepted unrelated "Re: ..." messages into the reply
+    // position. The fork's contract: only In-Reply-To == sent Message-ID.
+    #[test]
+    fn test_is_reply_to_same_message_id_matches() {
+        let reply = b"From: bob@x.com\r\nSubject: Re: Hello\r\nIn-Reply-To: <orig@x.com>\r\n\r\nbody";
+        assert!(is_reply_to(reply, "<orig@x.com>"));
+    }
+
+    #[test]
+    fn test_is_reply_to_subject_match_without_message_id_rejected() {
+        // v1 bug regression: same "Re: <subject>" must NOT be accepted as a
+        // reply unless In-Reply-To is present and matches.
+        let impostor = b"From: mallory@x.com\r\nSubject: Re: Hello\r\n\r\nunrelated";
+        assert!(!is_reply_to(impostor, "<orig@x.com>"));
+    }
+
+    #[test]
+    fn test_is_reply_to_different_message_id_rejected() {
+        let unrelated = b"From: c@x.com\r\nSubject: Re: Hello\r\nIn-Reply-To: <other@x.com>\r\n\r\n";
+        assert!(!is_reply_to(unrelated, "<orig@x.com>"));
+    }
+
+    #[test]
+    fn test_is_reply_to_unrelated_subject_but_correct_in_reply_to_matches() {
+        // Subject mismatch is irrelevant when In-Reply-To is correct — the
+        // replying client may have edited the subject. Threading is a
+        // strictly Message-ID concern.
+        let reply = b"From: b@x.com\r\nSubject: FWD: different\r\nIn-Reply-To: <orig@x.com>\r\n\r\nbody";
+        assert!(is_reply_to(reply, "<orig@x.com>"));
     }
 }

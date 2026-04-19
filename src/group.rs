@@ -65,29 +65,90 @@ pub fn resolve_recipients(
         .collect()
 }
 
+/// Resolve `@group` references and deduplicate while preserving first-seen
+/// order. SPEC-MAIL §4: when a recipient appears both directly and as part of
+/// a group, the explicit entry wins position and later duplicates are dropped.
+pub fn resolve_recipients_dedup(
+    addresses: &[String],
+    groups: &HashMap<String, Vec<String>>,
+) -> Vec<String> {
+    let expanded = resolve_recipients(addresses, groups);
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::with_capacity(expanded.len());
+    for addr in expanded {
+        if seen.insert(addr.clone()) {
+            out.push(addr);
+        }
+    }
+    out
+}
+
+/// Validate that a groups map does not contain cyclic `@group` references.
+///
+/// Members starting with `@` are interpreted as nested group references. A
+/// cycle (`a -> @b -> @a`) or self-reference (`a -> @a`) is rejected so
+/// resolution never loops. Members that reference unknown groups are left
+/// to [`resolve_recipients`] to handle (kept verbatim).
+pub fn validate_groups(groups: &HashMap<String, Vec<String>>) -> Result<()> {
+    for name in groups.keys() {
+        let mut stack = vec![name.as_str()];
+        let mut seen = std::collections::HashSet::new();
+        while let Some(current) = stack.pop() {
+            if !seen.insert(current.to_owned()) {
+                return Err(eyre!(
+                    "group '{name}' has a cyclic @group reference via '{current}'"
+                ));
+            }
+            if let Some(members) = groups.get(current) {
+                for member in members {
+                    if let Some(target) = member.strip_prefix('@') {
+                        if target == current {
+                            return Err(eyre!(
+                                "group '{current}' references itself via '@{target}'"
+                            ));
+                        }
+                        if groups.contains_key(target) {
+                            stack.push(target);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::io::Write;
+    use std::sync::atomic::{AtomicU64, Ordering};
 
-    fn write_config(name: &str, content: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("himalaya_test_groups_{}", std::process::id()));
+    static TEST_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+    /// Per-test temp dir keyed by thread id + monotonic counter so concurrent
+    /// tests don't race on a shared `process::id()` path (the previous pattern
+    /// flaked once we added more tests to this module).
+    fn test_dir() -> std::path::PathBuf {
+        let id = TEST_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let tid = std::thread::current().id();
+        let dir = std::env::temp_dir().join(format!("himalaya_test_groups_{tid:?}_{id}"));
         let _ = std::fs::create_dir_all(&dir);
+        dir
+    }
+
+    fn write_config_in(dir: &std::path::Path, name: &str, content: &str) -> std::path::PathBuf {
         let path = dir.join(name);
         let mut f = std::fs::File::create(&path).unwrap();
         f.write_all(content.as_bytes()).unwrap();
         path
     }
 
-    fn cleanup(name: &str) {
-        let dir = std::env::temp_dir().join(format!("himalaya_test_groups_{}", std::process::id()));
-        let _ = std::fs::remove_file(dir.join(name));
-        let _ = std::fs::remove_dir(&dir);
-    }
-
     #[test]
     fn test_load_groups_basic() {
-        let path = write_config(
+        let dir = test_dir();
+        let path = write_config_in(
+            &dir,
             "config.toml",
             r#"
 [groups]
@@ -99,20 +160,23 @@ ops = ["oncall@x.com"]
         assert_eq!(groups.len(), 2);
         assert_eq!(groups["team"], vec!["alice@x.com", "bob@x.com"]);
         assert_eq!(groups["ops"], vec!["oncall@x.com"]);
-        cleanup("config.toml");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn test_load_groups_empty_section() {
-        let path = write_config("empty.toml", "[groups]\n");
+        let dir = test_dir();
+        let path = write_config_in(&dir, "empty.toml", "[groups]\n");
         let groups = load_groups(&[&path]).unwrap();
         assert!(groups.is_empty());
-        cleanup("empty.toml");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn test_load_groups_no_section() {
-        let path = write_config(
+        let dir = test_dir();
+        let path = write_config_in(
+            &dir,
             "no_groups.toml",
             r#"
 [accounts.test]
@@ -121,7 +185,7 @@ email = "test@x.com"
         );
         let groups = load_groups(&[&path]).unwrap();
         assert!(groups.is_empty());
-        cleanup("no_groups.toml");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -139,14 +203,17 @@ email = "test@x.com"
 
     #[test]
     fn test_load_groups_first_match_wins() {
-        let p1 = write_config(
+        let dir = test_dir();
+        let p1 = write_config_in(
+            &dir,
             "first.toml",
             r#"
 [groups]
 team = ["a@x.com"]
 "#,
         );
-        let p2 = write_config(
+        let p2 = write_config_in(
+            &dir,
             "second.toml",
             r#"
 [groups]
@@ -155,14 +222,15 @@ team = ["b@x.com", "c@x.com"]
         );
         let groups = load_groups(&[&p1, &p2]).unwrap();
         assert_eq!(groups["team"], vec!["a@x.com"]);
-        cleanup("first.toml");
-        cleanup("second.toml");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn test_load_groups_ignores_other_config() {
         // Config with accounts + groups — groups should parse fine
-        let path = write_config(
+        let dir = test_dir();
+        let path = write_config_in(
+            &dir,
             "mixed.toml",
             r#"
 display-name = "Test"
@@ -176,7 +244,7 @@ dev = ["dev1@x.com", "dev2@x.com"]
         );
         let groups = load_groups(&[&path]).unwrap();
         assert_eq!(groups["dev"], vec!["dev1@x.com", "dev2@x.com"]);
-        cleanup("mixed.toml");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -240,5 +308,62 @@ dev = ["dev1@x.com", "dev2@x.com"]
         // Normal email addresses have @ but not at the start
         let result = resolve_recipients(&["user@domain.com".into()], &groups);
         assert_eq!(result, vec!["user@domain.com"]);
+    }
+
+    // SPEC-MAIL §4: deduplication preserves first-seen order when a recipient
+    // is both explicit and a group member.
+    #[test]
+    fn test_resolve_dedup_preserves_first_seen() {
+        let mut groups = HashMap::new();
+        groups.insert("team".into(), vec!["a@x.com".into(), "b@x.com".into()]);
+        let result = resolve_recipients_dedup(
+            &["a@x.com".into(), "@team".into(), "c@x.com".into()],
+            &groups,
+        );
+        assert_eq!(result, vec!["a@x.com", "b@x.com", "c@x.com"]);
+    }
+
+    #[test]
+    fn test_resolve_dedup_across_groups() {
+        let mut groups = HashMap::new();
+        groups.insert("dev".into(), vec!["a@x.com".into(), "b@x.com".into()]);
+        groups.insert("ops".into(), vec!["b@x.com".into(), "c@x.com".into()]);
+        let result = resolve_recipients_dedup(&["@dev".into(), "@ops".into()], &groups);
+        assert_eq!(result, vec!["a@x.com", "b@x.com", "c@x.com"]);
+    }
+
+    // SPEC-MAIL §4: cyclic @group references must be rejected rather than
+    // looping at send time.
+    #[test]
+    fn test_validate_groups_self_reference_rejected() {
+        let mut groups = HashMap::new();
+        groups.insert("team".into(), vec!["@team".into()]);
+        let err = validate_groups(&groups).unwrap_err().to_string();
+        assert!(err.contains("references itself"), "got: {err}");
+    }
+
+    #[test]
+    fn test_validate_groups_two_cycle_rejected() {
+        let mut groups = HashMap::new();
+        groups.insert("a".into(), vec!["@b".into()]);
+        groups.insert("b".into(), vec!["@a".into()]);
+        assert!(validate_groups(&groups).is_err());
+    }
+
+    #[test]
+    fn test_validate_groups_acyclic_ok() {
+        let mut groups = HashMap::new();
+        groups.insert("team".into(), vec!["alice@x.com".into(), "bob@x.com".into()]);
+        groups.insert("ops".into(), vec!["oncall@x.com".into()]);
+        assert!(validate_groups(&groups).is_ok());
+    }
+
+    #[test]
+    fn test_validate_groups_unknown_target_ok() {
+        // Forward references to groups that don't exist are not cycles — they
+        // just fall through to resolve_recipients' "kept verbatim" path.
+        let mut groups = HashMap::new();
+        groups.insert("team".into(), vec!["@does-not-exist".into()]);
+        assert!(validate_groups(&groups).is_ok());
     }
 }

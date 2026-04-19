@@ -85,24 +85,49 @@ impl fmt::Display for DomainCheckResult {
     }
 }
 
+/// Classify a set of TXT records against the SPF v1 grammar.
+///
+/// Pure, synchronous, side-effect-free — the seam that the tests exercise.
+pub fn evaluate_spf(records: &[String]) -> DnsCheckResult {
+    for txt in records {
+        if txt.starts_with("v=spf1") {
+            return DnsCheckResult {
+                status: "pass".into(),
+                record: Some(txt.clone()),
+                error: None,
+            };
+        }
+    }
+    DnsCheckResult {
+        status: "fail".into(),
+        record: None,
+        error: Some("no SPF record found".into()),
+    }
+}
+
+/// Classify a set of TXT records against the DMARC v1 grammar.
+pub fn evaluate_dmarc(records: &[String]) -> DnsCheckResult {
+    for txt in records {
+        if txt.starts_with("v=DMARC1") {
+            return DnsCheckResult {
+                status: "pass".into(),
+                record: Some(txt.clone()),
+                error: None,
+            };
+        }
+    }
+    DnsCheckResult {
+        status: "fail".into(),
+        record: None,
+        error: Some("no DMARC record found".into()),
+    }
+}
+
 async fn check_spf(resolver: &TokioAsyncResolver, domain: &str) -> DnsCheckResult {
     match resolver.txt_lookup(domain).await {
         Ok(records) => {
-            for record in records.iter() {
-                let txt = record.to_string();
-                if txt.starts_with("v=spf1") {
-                    return DnsCheckResult {
-                        status: "pass".into(),
-                        record: Some(txt),
-                        error: None,
-                    };
-                }
-            }
-            DnsCheckResult {
-                status: "fail".into(),
-                record: None,
-                error: Some("no SPF record found".into()),
-            }
+            let txts: Vec<String> = records.iter().map(|r| r.to_string()).collect();
+            evaluate_spf(&txts)
         }
         Err(e) => DnsCheckResult {
             status: "fail".into(),
@@ -116,21 +141,8 @@ async fn check_dmarc(resolver: &TokioAsyncResolver, domain: &str) -> DnsCheckRes
     let dmarc_domain = format!("_dmarc.{domain}");
     match resolver.txt_lookup(&dmarc_domain).await {
         Ok(records) => {
-            for record in records.iter() {
-                let txt = record.to_string();
-                if txt.starts_with("v=DMARC1") {
-                    return DnsCheckResult {
-                        status: "pass".into(),
-                        record: Some(txt),
-                        error: None,
-                    };
-                }
-            }
-            DnsCheckResult {
-                status: "fail".into(),
-                record: None,
-                error: Some("no DMARC record found".into()),
-            }
+            let txts: Vec<String> = records.iter().map(|r| r.to_string()).collect();
+            evaluate_dmarc(&txts)
         }
         Err(e) => DnsCheckResult {
             status: "fail".into(),
@@ -210,6 +222,66 @@ mod tests {
         assert!(output.contains("\u{2717}"));
         assert!(output.contains("no SPF record found"));
         assert!(output.contains("no DMARC record found"));
+    }
+
+    // SPEC-MAIL §8: seam test — evaluate_spf / evaluate_dmarc are the pure
+    // pieces that the async DNS wrappers delegate to.
+    #[test]
+    fn test_evaluate_spf_present() {
+        let records = vec!["v=spf1 include:_spf.google.com ~all".to_owned()];
+        let r = evaluate_spf(&records);
+        assert_eq!(r.status, "pass");
+        assert_eq!(r.record.as_deref(), Some("v=spf1 include:_spf.google.com ~all"));
+    }
+
+    #[test]
+    fn test_evaluate_spf_missing() {
+        let records: Vec<String> = vec!["google-site-verification=xyz".to_owned()];
+        let r = evaluate_spf(&records);
+        assert_eq!(r.status, "fail");
+        assert!(r.error.as_deref().unwrap().contains("no SPF"));
+    }
+
+    #[test]
+    fn test_evaluate_spf_empty() {
+        let r = evaluate_spf(&[]);
+        assert_eq!(r.status, "fail");
+    }
+
+    #[test]
+    fn test_evaluate_spf_malformed_v_prefix() {
+        // Almost-but-not-quite SPF: case sensitivity is deliberate per RFC
+        // 7208 §3.1 ("v=spf1" is lowercase). Treat mixed case as absent.
+        let records = vec!["v=SPF1 -all".to_owned()];
+        let r = evaluate_spf(&records);
+        assert_eq!(r.status, "fail");
+    }
+
+    #[test]
+    fn test_evaluate_dmarc_present() {
+        let records = vec!["v=DMARC1; p=reject; rua=mailto:x@y".to_owned()];
+        let r = evaluate_dmarc(&records);
+        assert_eq!(r.status, "pass");
+    }
+
+    #[test]
+    fn test_evaluate_dmarc_missing() {
+        let records = vec!["not dmarc".to_owned()];
+        let r = evaluate_dmarc(&records);
+        assert_eq!(r.status, "fail");
+    }
+
+    #[test]
+    fn test_evaluate_dmarc_first_match_wins() {
+        // Multiple DMARC records is actually a misconfiguration per RFC 7489,
+        // but the checker should still surface the first valid one for
+        // operator visibility rather than flap.
+        let records = vec![
+            "v=DMARC1; p=none".to_owned(),
+            "v=DMARC1; p=reject".to_owned(),
+        ];
+        let r = evaluate_dmarc(&records);
+        assert_eq!(r.record.as_deref(), Some("v=DMARC1; p=none"));
     }
 
     #[test]
