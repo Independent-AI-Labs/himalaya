@@ -1300,9 +1300,9 @@ dependencies = [
  "email_address",
  "futures",
  "hickory-resolver",
- "http-lib",
+ "http-lib 0.1.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "imap-client",
- "keyring-lib",
+ "keyring-lib 1.0.3 (registry+https://github.com/rust-lang/crates.io-index)",
  "mail-builder",
  "mail-parser",
  "mail-send",
@@ -1316,11 +1316,11 @@ dependencies = [
  "ouroboros",
  "paste",
  "petgraph 0.6.5",
- "pgp-lib",
- "process-lib",
+ "pgp-lib 1.0.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "process-lib 1.0.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "rayon",
  "regex",
- "secret-lib",
+ "secret-lib 1.0.0",
  "serde",
  "serde-xml-rs",
  "shellexpand-utils",
@@ -1932,7 +1932,7 @@ dependencies = [
  "once_cell",
  "open",
  "pimalaya-tui",
- "secret-lib",
+ "secret-lib 1.0.0",
  "serde",
  "serde_json",
  "serde_yaml",
@@ -1971,6 +1971,16 @@ checksum = "e3ba2a386d7f85a81f119ad7498ebe444d2e22c2af0b86b069416ace48b3311a"
 dependencies = [
  "bytes",
  "itoa",
+]
+
+[[package]]
+name = "http-lib"
+version = "0.1.0"
+dependencies = [
+ "thiserror 2.0.18",
+ "tokio",
+ "tracing",
+ "ureq",
 ]
 
 [[package]]
@@ -2426,6 +2436,18 @@ dependencies = [
 [[package]]
 name = "keyring-lib"
 version = "1.0.3"
+dependencies = [
+ "keyring",
+ "once_cell",
+ "serde",
+ "thiserror 2.0.18",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "keyring-lib"
+version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ec5f40cf9f03fc57cc1fd38378559b416ba1c525158cdb093f7a5cedabf10940"
 dependencies = [
@@ -2749,8 +2771,6 @@ dependencies = [
 [[package]]
 name = "mml-lib"
 version = "1.1.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "daf3e7f83c5a90f5bcc6a7d1d4c33a7847e42b22b98f08ceada698f518a7b9ae"
 dependencies = [
  "async-recursion",
  "chumsky",
@@ -2758,9 +2778,9 @@ dependencies = [
  "mail-builder",
  "mail-parser",
  "nanohtml2text",
- "pgp-lib",
- "process-lib",
- "secret-lib",
+ "pgp-lib 1.0.0",
+ "process-lib 1.0.0",
+ "secret-lib 1.0.1",
  "serde",
  "shellexpand-utils",
  "thiserror 2.0.18",
@@ -2959,7 +2979,7 @@ version = "2.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5d4a367f5fbc5e9d1971e3dae045c7d6c8b1f9984691d2c1624882b40057f92a"
 dependencies = [
- "http-lib",
+ "http-lib 0.1.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "oauth2",
  "thiserror 1.0.69",
  "tokio",
@@ -3310,12 +3330,29 @@ dependencies = [
 [[package]]
 name = "pgp-lib"
 version = "1.0.0"
+dependencies = [
+ "async-recursion",
+ "futures",
+ "http-lib 0.1.0",
+ "pgp",
+ "rand",
+ "sha1",
+ "smallvec",
+ "thiserror 2.0.18",
+ "tokio",
+ "tracing",
+ "z-base-32",
+]
+
+[[package]]
+name = "pgp-lib"
+version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "62b1a64cb843daaa31d7109d77871ba6fcaa25be5b488c97eeb28fc378e5fed7"
 dependencies = [
  "async-recursion",
  "futures",
- "http-lib",
+ "http-lib 0.1.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "pgp",
  "rand",
  "sha1",
@@ -3384,8 +3421,8 @@ dependencies = [
  "oauth-lib",
  "once_cell",
  "petgraph 0.6.5",
- "process-lib",
- "secret-lib",
+ "process-lib 1.0.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "secret-lib 1.0.0",
  "serde",
  "serde-toml-merge",
  "serde_json",
@@ -3535,6 +3572,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8fd00f0bb2e90d81d1044c2b32617f68fcb9fa3bb7640c23e9c748e53fb30934"
 dependencies = [
  "unicode-ident",
+]
+
+[[package]]
+name = "process-lib"
+version = "1.0.0"
+dependencies = [
+ "serde",
+ "thiserror 2.0.18",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -3993,10 +4040,21 @@ version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ba34b385def61154faed219ac86f80ad8c72877a278208bac2ecdd85d68f962f"
 dependencies = [
- "keyring-lib",
- "process-lib",
+ "keyring-lib 1.0.3 (registry+https://github.com/rust-lang/crates.io-index)",
+ "process-lib 1.0.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "serde",
  "thiserror 1.0.69",
+ "tracing",
+]
+
+[[package]]
+name = "secret-lib"
+version = "1.0.1"
+dependencies = [
+ "keyring-lib 1.0.3",
+ "process-lib 1.0.0",
+ "serde",
+ "thiserror 2.0.18",
  "tracing",
 ]
 

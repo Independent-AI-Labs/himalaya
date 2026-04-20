@@ -1,8 +1,11 @@
-use std::{fmt, sync::Arc};
+use std::{error::Error as _, fmt, sync::Arc};
 
 use clap::Parser;
 use color_eyre::{eyre::eyre, Result};
-use email::{backend::feature::BackendFeatureSource, config::Config};
+use email::{
+    backend::feature::BackendFeatureSource, config::Config,
+    message::send::SendMessage,
+};
 use mml::MmlCompilerBuilder;
 use pimalaya_tui::{
     himalaya::backend::BackendBuilder,
@@ -184,7 +187,7 @@ impl BatchSendCommand {
                 builder
                     .without_features()
                     .with_send_message(BackendFeatureSource::Context)
-                    .with_add_message(BackendFeatureSource::Context)
+// save-copy disabled — see batch send patch notes
             },
         )
         .build()
@@ -196,7 +199,7 @@ impl BatchSendCommand {
             .await?
             .into_vec()?;
 
-        backend.send_message_then_save_copy(&mime).await?;
+        backend.send_message(&mime).await?;
 
         let summary = BatchSummary {
             total: 1,
@@ -259,6 +262,20 @@ impl BatchSendCommand {
 
         let delay = effective_delay(self.rate.as_ref());
 
+        // Resolve the sender address from the account config once, up
+        // front, so we can stamp every outbound MML with a From header.
+        // mml-lib rejects messages without one ("cannot send message
+        // without a sender"), and batch send's template-only path has
+        // no way for the user to inject one per-row.
+        let sender_email = {
+            let (_toml_cfg, account_cfg) = config
+                .clone()
+                .into_account_configs(self.account.name.as_deref(), |c: &Config, name| {
+                    c.account(name).ok()
+                })?;
+            account_cfg.email.clone()
+        };
+
         // Build backend only when actually sending.
         let backend = if dry_run {
             None
@@ -277,7 +294,7 @@ impl BatchSendCommand {
                         builder
                             .without_features()
                             .with_send_message(BackendFeatureSource::Context)
-                            .with_add_message(BackendFeatureSource::Context)
+// save-copy disabled — see batch send patch notes
                     },
                 )
                 .build()
@@ -318,7 +335,7 @@ impl BatchSendCommand {
                         email: email_addr.to_owned(),
                         status: "failed".to_owned(),
                         message_id: None,
-                        error: Some(format!("template render error: {e}")),
+                        error: Some(format!("template render error: {e}\n  caused by: {:?}", e.source())),
                     });
                     continue;
                 }
@@ -345,6 +362,7 @@ impl BatchSendCommand {
 
             // Assemble MML.
             let mut mml = String::new();
+            mml.push_str(&format!("From: {sender_email}\n"));
             mml.push_str(&format!("To: {email_addr}\n"));
             if !rendered_subject.is_empty() {
                 mml.push_str(&format!("Subject: {rendered_subject}\n"));
@@ -374,7 +392,7 @@ impl BatchSendCommand {
                         email: email_addr.to_owned(),
                         status: "failed".to_owned(),
                         message_id: None,
-                        error: Some(format!("MML compile error: {e}")),
+                        error: Some(format!("MML compile error: {e}\n  body starts with: {:?}", &mml.chars().take(200).collect::<String>())),
                     });
                     continue;
                 }
@@ -382,7 +400,7 @@ impl BatchSendCommand {
 
             // Send.
             if let Some(ref be) = backend {
-                match be.send_message_then_save_copy(&mime).await {
+                match be.send_message(&mime).await {
                     Ok(()) => {
                         info!("sent [{}/{}]: {email_addr}", i + 1, total);
                         sent_count += 1;

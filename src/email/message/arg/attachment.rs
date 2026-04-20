@@ -13,16 +13,35 @@ pub struct AttachmentArgs {
 impl AttachmentArgs {
     /// Wrap body text with MML multipart and attachment parts.
     /// If no attachments, returns body unchanged.
+    ///
+    /// The body is auto-detected as pre-wrapped MML when its first
+    /// non-whitespace chars open a `<#part>` or `<#multipart>` tag — in
+    /// that case we trust the caller to have declared the content type
+    /// (e.g. `<#part type=text/html>`) and splice the attachments into
+    /// the outer multipart without adding a redundant text/plain shim.
     pub fn wrap_body_with_attachments(&self, body: &str) -> String {
         if self.attachment.is_empty() {
             return body.to_owned();
         }
 
+        let trimmed = body.trim_start();
+        let body_is_pre_wrapped =
+            trimmed.starts_with("<#part") || trimmed.starts_with("<#multipart");
+
         let mut mml = String::new();
         mml.push_str("<#multipart type=mixed>\n");
-        mml.push_str("<#part type=text/plain>\n");
-        mml.push_str(body);
-        mml.push_str("\n<#/part>\n");
+        if body_is_pre_wrapped {
+            // The template already emitted its own <#part ...> block with
+            // the correct content type and closing tag. Insert it verbatim.
+            mml.push_str(body);
+            if !body.ends_with('\n') {
+                mml.push('\n');
+            }
+        } else {
+            mml.push_str("<#part type=text/plain>\n");
+            mml.push_str(body);
+            mml.push_str("\n<#/part>\n");
+        }
 
         for path in &self.attachment {
             let path_str = path.display();

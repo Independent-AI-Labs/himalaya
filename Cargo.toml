@@ -16,7 +16,11 @@ features = ["imap", "maildir", "smtp", "sendmail", "oauth2", "wizard", "pgp-comm
 rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
-default = ["imap", "maildir", "smtp", "sendmail", "keyring", "oauth2", "wizard", "pgp-commands", "template-vars", "batch", "send-block", "domain-check", "groups"]
+default = ["imap", "maildir", "smtp", "sendmail", "keyring", "oauth2", "wizard", "template-vars", "batch", "send-block", "domain-check", "groups"]
+# pgp-commands dropped from default: it pulls pgp-lib which has
+# path deps into pimalaya-core master that conflict with crates.io
+# email-lib-0.27.0 when we vendor mml-lib locally. Re-add when we
+# eventually upgrade the whole Pimalaya stack in lock-step.
 imap = ["email-lib/imap", "pimalaya-tui/imap"]
 maildir = ["email-lib/maildir", "pimalaya-tui/maildir"]
 notmuch = ["email-lib/notmuch", "pimalaya-tui/notmuch"]
@@ -67,3 +71,8 @@ hickory-resolver = { version = "0.24", optional = true }
 [patch.crates-io]
 pimalaya-tui.git = "https://github.com/pimalaya/tui"
 imap-client.git = "https://github.com/pimalaya/io-imap"
+# Local fork adds `content-id=` attribute + Content-ID header
+# emission for <#part> directives — needed for inline-image CID
+# support in multipart/related email bodies. PR to upstream
+# pimalaya/core tracked separately.
+mml-lib = { path = "../pimalaya-core/mml" }
